@@ -1,0 +1,3 @@
+#!/bin/bash
+
+sudo docker exec simple-network-boot-server cat /var/log/messages

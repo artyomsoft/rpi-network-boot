@@ -1,0 +1,21 @@
+#!/bin/sh
+mount -t proc none /proc
+mount -t sysfs none /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mdev -s
+
+TTY=/dev/$(head -1 /sys/class/tty/console/active)
+
+echo 0 > /proc/sys/kernel/printk
+printf "\033c" > $TTY
+cat << INNER > $TTY
+Welcome to ArtyomSoft Robinson Linux for Raspberry Pi
+TTY: $(basename $TTY)
+Time: $(date)
+Kernel version: $(uname -r)
+INNER
+
+setsid sh -c "exec sh < /dev/tty1 > /dev/tty1 2>/dev/tty1" &
+exec setsid sh -c "exec sh <'$TTY' >'$TTY' 2>'$TTY'"
+

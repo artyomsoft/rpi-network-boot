@@ -1,0 +1,8 @@
+#!/bin/bash
+sudo docker run \
+-v $(pwd)/config/inetd.conf:/etc/inetd.conf \
+-v $(pwd)/config/udhcpd.conf:/etc/udhcpd.conf \
+-v $(pwd)/config/exports:/etc/exports \
+-v $(pwd)/data/boot:/var/tftpd \
+-v $(pwd)/data/nfs:/nfs \
+--privileged --network host --name simple-network-boot-server -d --rm simple-network-boot-server

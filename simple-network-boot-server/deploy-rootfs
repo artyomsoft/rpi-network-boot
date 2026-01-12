@@ -1,0 +1,103 @@
+#!/bin/bash
+# deploy_to_nfs.sh
+# Script for deploying the contents of a tar archive to an NFS export directory
+# Usage: ./deploy_to_nfs.sh /path/to/rootfs.tar.gz /nfs/rootfs
+set -euo pipefail
+
+usage() {
+    echo "Usage: $0 <archive.tar[.gz|.bz2|.xz]> <nfs_export_directory>"
+    echo "Example: $0 /tmp/rootfs-v1.2.3.tar.xz /nfs/rootfs"
+    exit 1
+}
+
+if [[ $# -ne 2 ]]; then
+    usage
+fi
+
+# ============== SETTINGS ==============
+ARCHIVE_PATH="$1"               # Path to the tar archive
+NFS_DIR="$2"                    # Target NFS export directory (e.g. /nfs/rootfs)
+BACKUP_DIR="backups/nfs"        # Directory for storing previous version backups
+LOG_FILE="log/nfs_deploy.log"
+TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
+
+# ============== FUNCTIONS ==============
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_FILE"
+}
+
+# ============== VALIDATION ==============
+if [[ ! -f "$ARCHIVE_PATH" ]]; then
+    log "ERROR: Archive not found: $ARCHIVE_PATH"
+    exit 1
+fi
+
+if [[ ! -d "$NFS_DIR" ]]; then
+    log "ERROR: Target NFS directory does not exist: $NFS_DIR"
+    exit 1
+fi
+
+if [[ ! -w "$NFS_DIR" ]]; then
+    log "ERROR: No write permissions for $NFS_DIR"
+    exit 1
+fi
+
+# Create required directories if missing
+mkdir -p "$BACKUP_DIR"
+mkdir -p "$(dirname "$LOG_FILE")"
+
+# ============== MAIN LOGIC ==============
+log "Starting deployment of archive $ARCHIVE_PATH → $NFS_DIR"
+
+# 1. Backup current NFS export contents (if not empty)
+if [[ -n "$(ls -A "$NFS_DIR" 2>/dev/null)" ]]; then
+    BACKUP_ARCHIVE="${BACKUP_DIR}/nfs_backup_${TIMESTAMP}.tar.gz"
+    log "Creating backup of current rootfs to $BACKUP_ARCHIVE"
+    tar -czf "$BACKUP_ARCHIVE" -C "$NFS_DIR" .
+    log "Backup created successfully"
+else
+    log "NFS directory is empty – no backup needed"
+fi
+
+# 2. Create temporary directory for safe extraction
+TMP_DIR=$(mktemp -d /tmp/nfs_deploy.XXXXXX)
+trap 'rm -rf "$TMP_DIR"' EXIT  # Clean up on exit or error
+
+log "Extracting archive to temporary directory $TMP_DIR"
+
+# Auto-detect compression type
+if [[ "$ARCHIVE_PATH" =~ \.gz$|\.tgz$ ]]; then
+    tar -xzf "$ARCHIVE_PATH" -C "$TMP_DIR"
+elif [[ "$ARCHIVE_PATH" =~ \.bz2$ ]]; then
+    tar -xjf "$ARCHIVE_PATH" -C "$TMP_DIR"
+elif [[ "$ARCHIVE_PATH" =~ \.xz$ ]]; then
+    tar -xJf "$ARCHIVE_PATH" -C "$TMP_DIR"
+else
+    tar -xf "$ARCHIVE_PATH" -C "$TMP_DIR"
+fi
+
+log "Extraction completed"
+
+# 3. Synchronize contents to NFS directory (delete obsolete files)
+log "Synchronizing contents to $NFS_DIR (removing obsolete files)"
+rsync -av --delete "${TMP_DIR}/" "$NFS_DIR/"
+
+# 4. Optional: Fix ownership and permissions
+# Usually root:root is required for a bootable rootfs, but adjust if needed
+# chown -R root:root "$NFS_DIR"
+# chmod -R 755 "$NFS_DIR"
+# find "$NFS_DIR" -type f -exec chmod 644 {} +   # regular files readable
+# find "$NFS_DIR" -type d -exec chmod 755 {} +   # directories executable
+
+# 5. Re-export NFS shares (optional, if running on the NFS server)
+#if command -v exportfs >/dev/null; then
+#    log "Re-exporting NFS shares"
+#    exportfs -ra
+#    log "NFS exports refreshed"
+#fi
+
+log "Deployment completed successfully"
+log "New rootfs is now available at $NFS_DIR"
+log "=================================================="
+
+exit 0

@@ -1,0 +1,84 @@
+#!/bin/bash
+
+# deploy_to_tftp.sh
+# Script for deploying the contents of a tar archive to a TFTP server directory
+# Usage: ./deploy_to_tftp.sh /path/to/archive.tar.gz /var/lib/tftpboot
+
+set -euo pipefail  # Strict mode: exit on error, unset variables, or pipe failures
+
+usage() {
+    # Print usage information and exit
+    echo "Usage: $0 <archive.tar[.gz|.bz2|.xz]> <tftp_directory>"
+    echo "Example: $0 /tmp/firmware-v1.2.3.tar.gz /var/lib/tftpboot"
+    exit 1
+}
+
+if [[ $# -ne 2 ]]; then
+    usage
+fi
+
+# ============== SETTINGS ==============
+ARCHIVE_PATH="$1"          # Path to the tar archive (required argument)
+TFTP_DIR="$2"              # Target TFTP directory (required argument)
+BACKUP_DIR="backups/tftp"  # Directory for storing previous version backups
+LOG_FILE="log/tftp_deploy.log"
+TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
+
+# ============== FUNCTIONS ==============
+log() {
+    # Log message with timestamp to stdout and log file
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_FILE"
+}
+
+# ============== VALIDATION ==============
+
+if [[ ! -f "$ARCHIVE_PATH" ]]; then
+    log "ERROR: Archive not found: $ARCHIVE_PATH"
+    exit 1
+fi
+
+if [[ ! -d "$TFTP_DIR" ]]; then
+    log "ERROR: Target TFTP directory does not exist: $TFTP_DIR"
+    exit 1
+fi
+
+# Check if the TFTP directory is writable
+if [[ ! -w "$TFTP_DIR" ]]; then
+    log "ERROR: No write permissions for $TFTP_DIR"
+    exit 1
+fi
+
+# Create backup directory if it doesn't exist
+mkdir -p "$BACKUP_DIR"
+
+# ============== MAIN LOGIC ==============
+log "Starting deployment of archive $ARCHIVE_PATH → $TFTP_DIR"
+
+# 1. Create a backup of the current TFTP directory contents (if not empty)
+if [[ -n "$(ls -A "$TFTP_DIR" 2>/dev/null)" ]]; then
+    BACKUP_ARCHIVE="${BACKUP_DIR}/tftp_backup_${TIMESTAMP}.tar.gz"
+    log "Creating backup of current contents to $BACKUP_ARCHIVE"
+    tar -czf "$BACKUP_ARCHIVE" -C "$TFTP_DIR" .
+    log "Backup created successfully"
+fi
+
+# 2. Create a temporary directory for extraction
+TMP_DIR=$(mktemp -d /tmp/tftp_deploy.XXXXXX)
+trap 'rm -rf "$TMP_DIR"' EXIT  # Clean up temporary directory on exit
+
+log "Extracting archive to temporary directory $TMP_DIR"
+tar -xf "$ARCHIVE_PATH" -C "$TMP_DIR"
+
+# 3. Synchronize contents with the TFTP directory (remove obsolete files)
+log "Synchronizing contents to $TFTP_DIR (with deletion of obsolete files)"
+rsync -av --delete "${TMP_DIR}/" "$TFTP_DIR/"
+
+# 4. Fix ownership and permissions (uncomment and adjust for your system)
+# chown -R tftp:tftp "$TFTP_DIR"
+# chmod -R 644 "$TFTP_DIR"/*
+# find "$TFTP_DIR" -type d -exec chmod 755 {} +
+
+log "Deployment completed successfully"
+log "=================================================="
+
+exit 0

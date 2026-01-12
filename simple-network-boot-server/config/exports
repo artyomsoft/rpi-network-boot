@@ -1,0 +1,1 @@
+/nfs/rootfs  *(rw,fsid=0,sync,no_subtree_check,no_auth_nlm,insecure,no_root_squash,no_all_squash,crossmnt)
